@@ -174,6 +174,8 @@ static void library_cancelled(void) { if (g_root) dm_show_library((__bridge void
             setenv("DM_SCREEN_ASPECT", v, 1); LOG("front end: picture shape auto: window %.0fx%.0f points (%.3f:1) → DM_SCREEN_ASPECT=%s", sz.width, sz.height, r, v);
         }
     }
+    NSString *savedFit = [NSUserDefaults.standardUserDefaults stringForKey:@"DmPictureFit"];
+    if (savedFit.length) setenv("DM_PICTURE_FIT", savedFit.UTF8String, 1);
     self.fill = dm_picture_fill(getenv("DM_PICTURE_FIT"));
     self.ambient = dm_picture_ambient(getenv("DM_PICTURE_FIT"));
     if (self.fill) LOG("front end: picture Fill (DM_PICTURE_FIT=fill), the 16:9 picture covers the screen in landscape and its edges are cropped");

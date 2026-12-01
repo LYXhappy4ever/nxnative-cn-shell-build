@@ -190,6 +190,7 @@ private final class GameMenuState: ObservableObject {
                 let step = dir < 0 ? -1 : 1
                 let next = fitModes[(curPos + step + fitModes.count) % fitModes.count]
                 setenv("DM_PICTURE_FIT", next.0, 1)
+                UserDefaults.standard.set(next.0, forKey: "DmPictureFit")
                 _ = dm_setting_live("DM_PICTURE_FIT", next.0)
                 if let m = gameMenuModel, let s = m.settings.first(where: { $0.env == "DM_PICTURE_FIT" }) {
                     m.choose(s, next.0)

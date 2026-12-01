@@ -71,7 +71,16 @@ static _Atomic int g_focus = 1; static _Atomic uint64_t g_focus_in_ns;   // the 
 // the system suspends the game out of focus and it never sees message 15 (the host's suspend is the guest clock freeze and the graphics gate). Super Mario Galaxy 2 sets 3, and
 // its Wii layer's pause on focus 2 (main+0x663ba0) never finished: the main loop waits for the GX thread to pause (main+0x5ce870), which waits for work the paused CPU never sends
 static _Atomic int g_focus_mode = -1;
-static int focus_notifies(void) { int m = atomic_load(&g_focus_mode); return m != 0 && m != 3; }   // no mode set: notify, as before
+static int focus_notifies(void) {
+    int m = atomic_load(&g_focus_mode);
+    if (m == 0 || m == 3) return 0;
+    if (m < 0) {
+        static int suppress = -1;
+        if (suppress < 0) { const char *e = getenv("DM_OE_NO_FOCUS_NOTIFY"); suppress = (e && atoi(e) != 0) ? 1 : 0; }
+        if (suppress) return 0;
+    }
+    return 1;
+}   // no mode set: notify, unless DM_OE_NO_FOCUS_NOTIFY=1
 // Library applets the game has open (dm_applet_enter / dm_applet_leave, DM_APPLET in hle.h). On Horizon an applet the application starts takes its focus: am sends message 15
 // with OutOfFocus when it opens (libnx: AppletFocusState_OutOfFocus, "LibraryApplet open") and 15 with InFocus when it closes, and the application's Show call returns once it
 // has closed. The host's stand-ins answer on the caller's thread, so the game sees that pair around the call. Mario Kart 8 Deluxe applies the controller applet's answer only
