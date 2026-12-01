@@ -383,6 +383,19 @@ private final class GameMenuState: ObservableObject {
             }
 
         case .system:
+            let syncEnv = ProcessInfo.processInfo.environment["DM_SAVE_SYNC"] ?? ""
+            if syncEnv.hasPrefix("github://") {
+                list.append(MenuItem(
+                    id: "sys.github_sync",
+                    icon: "cloud.fill",
+                    section: "云端存档（iPhone / iPad 互通）",
+                    title: "GitHub 私有云存档",
+                    valueText: "已自动启用",
+                    subtitle: syncEnv,
+                    badgeText: "自动同步",
+                    disabled: true
+                ) { _ in })
+            } else {
             var cloudStale: ObjCBool = false
             let cloudPath = dm_cloud_saves_path(&cloudStale)
             list.append(MenuItem(
@@ -413,6 +426,7 @@ private final class GameMenuState: ObservableObject {
                     self.statusNote = "已关闭 iCloud 云端存档"
                     self.rebuild()
                 })
+            }
             }
 
             let padCount = Int(dm_pad_connected_count())

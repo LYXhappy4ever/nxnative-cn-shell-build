@@ -10,8 +10,109 @@
 
 #define MATERIALIZE_S 60   // the longest a fetch waits for a listed iCloud item to download: the launcher's report (SaveSyncReport.waitMs); the host stops waiting sooner at the mount (FETCH_MS)
 
+// GitHub private repo sync: DM_SAVE_SYNC=github://<owner>/<repo> + DM_SAVE_SYNC_TOKEN=<PAT>
+static BOOL gh_parse(const char *cloud, NSString **apiURL, NSString **token) {
+    if (!cloud || strncmp(cloud, "github://", 9) != 0) return NO;
+    const char *tok = getenv("DM_SAVE_SYNC_TOKEN");
+    if (!tok || !*tok) {
+        fprintf(stderr, "[dm] [RED] save sync: DM_SAVE_SYNC_TOKEN is missing for %s\n", cloud);
+        return NO;
+    }
+    NSString *rest = @(cloud + 9);
+    NSArray<NSString *> *parts = [rest componentsSeparatedByString:@"/"];
+    if (parts.count < 3) return NO;
+    NSString *owner = parts[0], *repo = parts[1];
+    NSString *rel = [[parts subarrayWithRange:NSMakeRange(2, parts.count - 2)] componentsJoinedByString:@"/"];
+    *apiURL = [NSString stringWithFormat:@"https://api.github.com/repos/%@/%@/contents/%@", owner, repo, rel];
+    *token = @(tok);
+    return YES;
+}
+
+static NSData *gh_http(NSString *method, NSString *urlStr, NSString *token, NSString *accept, NSData *body, NSInteger *statusOut) {
+    NSURL *url = [NSURL URLWithString:urlStr];
+    if (!url) return nil;
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:18.0];
+    req.HTTPMethod = method;
+    [req setValue:[NSString stringWithFormat:@"Bearer %@", token] forHTTPHeaderField:@"Authorization"];
+    [req setValue:accept forHTTPHeaderField:@"Accept"];
+    [req setValue:@"2022-11-28" forHTTPHeaderField:@"X-GitHub-Api-Version"];
+    [req setValue:@"nxnative-save-sync" forHTTPHeaderField:@"User-Agent"];
+    if (body) {
+        req.HTTPBody = body;
+        [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    }
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    __block NSData *respData = nil;
+    __block NSInteger code = -1;
+    __block NSError *err = nil;
+    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    cfg.timeoutIntervalForRequest = 18.0;
+    cfg.timeoutIntervalForResource = 25.0;
+    NSURLSession *sess = [NSURLSession sessionWithConfiguration:cfg];
+    [[sess dataTaskWithRequest:req completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        respData = d;
+        if ([r isKindOfClass:NSHTTPURLResponse.class]) code = ((NSHTTPURLResponse *)r).statusCode;
+        err = e;
+        dispatch_semaphore_signal(sem);
+    }] resume];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(26 * NSEC_PER_SEC)));
+    [sess finishTasksAndInvalidate];
+    if (err) fprintf(stderr, "[dm] [RED] save sync: github %s error: %s\n", method.UTF8String, err.localizedDescription.UTF8String ?: "?");
+    if (statusOut) *statusOut = code;
+    return respData;
+}
+
+static int gh_fetch(const char *cloud, const char *local) {
+    NSString *apiURL = nil, *token = nil;
+    if (!gh_parse(cloud, &apiURL, &token)) return -1;
+    NSInteger code = -1;
+    NSData *data = gh_http(@"GET", apiURL, token, @"application/vnd.github.raw+json", nil, &code);
+    if (code == 404) return 0;
+    if (code != 200 || !data) {
+        fprintf(stderr, "[dm] [RED] save sync: github fetch HTTP %ld\n", (long)code);
+        return -1;
+    }
+    NSError *we = nil;
+    if (![data writeToFile:@(local) options:NSDataWritingAtomic error:&we]) {
+        fprintf(stderr, "[dm] [RED] save sync: writing fetched github save failed: %s\n", we.localizedDescription.UTF8String ?: "?");
+        return -1;
+    }
+    fprintf(stderr, "[dm] save sync: github fetched %lu bytes from %s\n", (unsigned long)data.length, cloud);
+    return 1;
+}
+
+static int gh_store(const char *local, const char *cloud) {
+    NSString *apiURL = nil, *token = nil;
+    if (!gh_parse(cloud, &apiURL, &token)) return 0;
+    NSData *fileData = [NSData dataWithContentsOfFile:@(local)];
+    if (!fileData) return 0;
+    NSInteger getCode = -1;
+    NSString *sha = nil;
+    NSData *meta = gh_http(@"GET", apiURL, token, @"application/vnd.github+json", nil, &getCode);
+    if (getCode == 200 && meta) {
+        id obj = [NSJSONSerialization JSONObjectWithData:meta options:0 error:nil];
+        if ([obj isKindOfClass:NSDictionary.class] && [obj[@"sha"] isKindOfClass:NSString.class]) sha = obj[@"sha"];
+    }
+    NSMutableDictionary *payload = [NSMutableDictionary dictionaryWithDictionary:@{
+        @"message": @"sync save",
+        @"content": [fileData base64EncodedStringWithOptions:0],
+    }];
+    if (sha) payload[@"sha"] = sha;
+    NSData *body = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+    if (!body) return 0;
+    NSInteger putCode = -1;
+    gh_http(@"PUT", apiURL, token, @"application/vnd.github+json", body, &putCode);
+    if (putCode == 200 || putCode == 201) {
+        fprintf(stderr, "[dm] save sync: github uploaded %lu bytes to %s\n", (unsigned long)fileData.length, cloud);
+        return 1;
+    }
+    fprintf(stderr, "[dm] [RED] save sync: github upload HTTP %ld\n", (long)putCode);
+    return 0;
+}
+
 int front_save_sync_fetch(const char *cloud, const char *local) {
     @autoreleasepool {
+        if (cloud && strncmp(cloud, "github://", 9) == 0) return gh_fetch(cloud, local);
         NSFileManager *fm = [NSFileManager new];
         NSURL *src = [NSURL fileURLWithPath:@(cloud)], *dst = [NSURL fileURLWithPath:@(local)];
         // Not there, not even as the placeholder iCloud lists for a file it has not downloaded (.<name>.icloud): no save in the cloud yet
@@ -55,6 +156,7 @@ int front_save_sync_fetch(const char *cloud, const char *local) {
 
 int front_save_sync_store(const char *local, const char *cloud) {
     @autoreleasepool {
+        if (cloud && strncmp(cloud, "github://", 9) == 0) return gh_store(local, cloud);
         NSFileManager *fm = [NSFileManager new];
         NSURL *dst = [NSURL fileURLWithPath:@(cloud)];
         NSString *src = @(local);
