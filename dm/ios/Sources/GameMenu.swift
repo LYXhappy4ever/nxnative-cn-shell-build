@@ -1,6 +1,7 @@
 // 全简体中文游戏内快捷设置与手柄管理菜单：分层标签页 + 卡片化 UI，同时支持触屏点击与纯物理手柄操作
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 var gameMenuModel: LauncherModel?   // 启动器设置模型（Launcher.swift）；为 nil 时仅显示手柄与布局
 
@@ -54,6 +55,36 @@ private final class GameMenuState: ObservableObject {
     @Published var showMultiPadOptions = false
 
     private weak var hostVC: UIViewController?
+    private var cloudPickerDelegate: CloudFolderPickerDelegate?
+
+    private final class CloudFolderPickerDelegate: NSObject, UIDocumentPickerDelegate {
+        let onDone: (URL?) -> Void
+        init(onDone: @escaping (URL?) -> Void) { self.onDone = onDone }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { onDone(urls.first) }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { onDone(nil) }
+    }
+
+    private func pickCloudFolder() {
+        guard let host = hostVC else { return }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        picker.allowsMultipleSelection = false
+        let del = CloudFolderPickerDelegate { [weak self] url in
+            guard let self = self else { return }
+            self.cloudPickerDelegate = nil
+            if let u = url {
+                if dm_store_cloud_saves(u) {
+                    dm_cloud_saves_env()
+                    self.statusNote = "已绑定 iCloud 云端存档文件夹（重开游戏后自动同步）"
+                } else {
+                    self.statusNote = "未能保存该文件夹授权，请改选 iCloud 云盘中的文件夹"
+                }
+                self.rebuild()
+            }
+        }
+        self.cloudPickerDelegate = del
+        picker.delegate = del
+        host.present(picker, animated: true)
+    }
 
     private func iconForEnv(_ env: String) -> String {
         switch env {
@@ -377,6 +408,38 @@ private final class GameMenuState: ObservableObject {
             }
 
         case .system:
+            var cloudStale: ObjCBool = false
+            let cloudPath = dm_cloud_saves_path(&cloudStale)
+            list.append(MenuItem(
+                id: "sys.cloud_saves",
+                icon: "icloud.and.arrow.up",
+                section: "云端存档（iPhone / iPad 互通）",
+                title: "iCloud 云端存档文件夹",
+                valueText: cloudPath != nil ? "已开启 · 点击更换" : (cloudStale.boolValue ? "需重新授权" : "未开启 · 点击选择"),
+                subtitle: cloudPath ?? "在两台设备上选择同一个 iCloud 云盘文件夹即可自动同步存档",
+                badgeText: cloudPath != nil ? "已绑定" : nil,
+                disabled: false
+            ) { _ in
+                self.pickCloudFolder()
+            })
+
+            if cloudPath != nil {
+                list.append(MenuItem(
+                    id: "sys.cloud_saves_off",
+                    icon: "icloud.slash",
+                    section: "云端存档（iPhone / iPad 互通）",
+                    title: "关闭 iCloud 云端存档",
+                    valueText: "仅保留本地",
+                    subtitle: "不会删除 iCloud 云盘里已有的存档文件",
+                    badgeText: nil,
+                    disabled: false
+                ) { _ in
+                    dm_clear_cloud_saves()
+                    self.statusNote = "已关闭 iCloud 云端存档"
+                    self.rebuild()
+                })
+            }
+
             let padCount = Int(dm_pad_connected_count())
             list.append(MenuItem(
                 id: "sys.info",
