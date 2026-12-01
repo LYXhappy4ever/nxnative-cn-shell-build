@@ -67,3 +67,5 @@ int front_save_sync_fetch(const char *cloud, const char *local);
 int front_save_sync_store(const char *local, const char *cloud);
 // Clones the committed save folder `dir` to `to` while no Commit can swap it (hle_fs.c takes its lock; the default, with no host running, does not need one). 0 on success
 int dm_fs_clone_committed(const char *dir, const char *to);
+// Optional on-screen toast notification for cloud save sync (kind: 0=progress, 1=ok, -1=warn/error)
+void front_save_sync_toast(const char *msg, int kind);

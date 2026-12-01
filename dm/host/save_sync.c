@@ -28,7 +28,7 @@
 #define SLOG(...) do { fprintf(stderr, "[dm] save sync: " __VA_ARGS__); fputc('\n', stderr); } while (0)
 #define SRED(...) do { fprintf(stderr, "[dm] [RED] save sync: " __VA_ARGS__); fputc('\n', stderr); } while (0)
 #define GUEST_NAME "org.d2rmobile.guest-name"   // hle_fs.c FS_GUEST_NAME: a file's guest name when its host name had to differ (a case collision); part of the save
-#define QUIET_MS 3000    // a game often commits several times in a row: the sender waits until it has been quiet this long
+#define QUIET_MS 500     // a game often commits several times in a row: the sender waits until it has been quiet this long
 #define FETCH_MS 10000   // the longest the game waits for the cloud's copy (a download); then it plays on with this device's save, which is not sent until the two have been compared
 #define KEEP_BACKUPS 10  // backups kept of each side (local, cloud); older ones are removed when a new one is made
 enum { HDR = 8 + 4 + 4 + SS_HASH + 8 + 24 + 64, ENT = 24, CHUNK = 1 << 16 };   // header bytes, entry header bytes, the copy buffer
@@ -540,7 +540,7 @@ static int send_save(const char *save, const char *title, const char *cloud) {
     if (ss_pack(snap, title, packed, &mine)) { SRED("packing %s failed (errno=%d)", save, errno); goto done; }
     read_base(save, base);
     if (!mine.files || !strcmp(mine.hash, base)) { ok = 1; goto done; }   // no save yet, or the one already in step
-    if ((got = fetch_timed(cloud, theirs, FETCH_MS)) < 0) { SLOG("the cloud's save %s cannot be read now; sending later", cloud); goto done; }
+    if ((got = fetch_timed(cloud, theirs, FETCH_MS)) < 0) { SLOG("the cloud's save %s cannot be read now; sending later", cloud); front_save_sync_toast("云存档连接失败，稍后自动重试", -1); goto done; }
     if (got && ss_read(theirs, NULL, &other)) {   // no save can be read from it, so no progress is lost: the file itself is kept, then replaced
         char raw[PATH_MAX + 16];
         if (backup_dir(save, "cloud", kept, sizeof kept, 1) || snprintf(raw, sizeof raw, "%s/save.dmsync", kept) >= (int)sizeof raw || rename(theirs, raw)) { SRED("cannot keep the cloud's damaged save before replacing it (errno=%d); not sent", errno); goto done; }
@@ -550,14 +550,16 @@ static int send_save(const char *save, const char *title, const char *cloud) {
     else if (got && other.files && strcmp(other.hash, base)) {
         static _Atomic int told;   // once a session: the sender comes here after every Commit
         when(other.saved, t, sizeof t);
-        if (!atomic_exchange(&told, 1)) SLOG("not sent: the cloud's save (from %s, saved %s) changed since this device's last sync, and so did this one; the next start decides between the two", other.device, t);
+        if (!atomic_exchange(&told, 1)) { SLOG("not sent: the cloud's save (from %s, saved %s) changed since this device's last sync, and so did this one; the next start decides between the two", other.device, t); front_save_sync_toast("云端有其他设备的新存档，未覆盖，重启游戏后合并", -1); }
         goto done;
     }
+    front_save_sync_toast("正在上传云存档…", 0);
     snprintf(dir, sizeof dir, "%s", cloud); *strrchr(dir, '/') = 0;
-    if ((strncmp(cloud, "github://", 9) != 0 && mkdirs(dir)) || front_save_sync_store(packed, cloud) != 1) { SRED("sending to %s failed (errno=%d)", cloud, errno); goto done; }
+    if ((strncmp(cloud, "github://", 9) != 0 && mkdirs(dir)) || front_save_sync_store(packed, cloud) != 1) { SRED("sending to %s failed (errno=%d)", cloud, errno); front_save_sync_toast("云存档上传失败，稍后自动重试", -1); goto done; }
     write_base(save, mine.hash); ok = 1;
     when(mine.saved, t, sizeof t);
     SLOG("sent: %d files, saved %s, to %s", mine.files, t, cloud);
+    front_save_sync_toast("云存档已上传 ✓", 1);
 done:
     rm_tree(tmp); *strrchr(tmp, '/') = 0; rmdir(tmp);   // <save>.sync-tmp too, once nothing else is in it (a fetch that came too late may still be)
     return ok;
@@ -616,7 +618,7 @@ static int mount_once(const char *save, const char *title) {
     int got = choice == CH_OFFLINE ? -1 : fetch_timed(cloud, theirs, FETCH_MS), both = 0, failed = 0, pr;
     if (got > 0 && ss_read(theirs, NULL, &other)) { SRED("the cloud's save %s is damaged: playing on with this device's, which replaces it (the damaged file is kept)", cloud); got = 0; }
     else if (got > 0 && strcasecmp(other.title, title)) { SRED("the cloud's save %s is %s's, not %s's: not used", cloud, other.title, title); got = -1; }
-    if (got < 0) { SLOG("playing on with this device's save; it is not sent until it has been compared with the cloud's"); failed = 1; }
+    if (got < 0) { SLOG("playing on with this device's save; it is not sent until it has been compared with the cloud's"); front_save_sync_toast("云存档连接失败，使用本地存档", -1); failed = 1; }
     ss_way way = got < 0 ? SS_KEEP : ss_decide(mine.hash, base, got ? other.hash : "", mine.saved, other.saved, choice != CH_NONE, &both);
     // The player's choice, for the save it was made on (the cloud's may have changed between the check and this mount)
     const char *now = got > 0 && other.files ? other.hash : "none";
@@ -631,10 +633,12 @@ static int mount_once(const char *save, const char *title) {
         if ((pr = pull(save, theirs, &other, kept, sizeof kept))) {
             if (pr == -2) { SRED("bringing the cloud's save in failed (errno=%d), and this device's could not all be put back: it is not mounted; what is not in %s is kept in %s, and the next start tries again", errno, save, kept); rm_tree(tmp); return -1; }
             SRED("bringing the cloud's save in failed (errno=%d): playing on with this device's", errno);
+            front_save_sync_toast("拉取云存档失败，使用本地存档", -1);
             failed = 1; break;
         }
         write_base(save, other.hash);
         SLOG("brought in the cloud's save (from %s, saved %s%s)%s%s", other.device, t, choice == CH_CLOUD ? ", the player's choice" : both ? ", the newer of two that both changed" : "", *kept ? "; this device's is kept in " : "", kept);
+        front_save_sync_toast("已同步最新云存档 ✓", 1);
         break;
     case SS_PUSH:
         // Over a cloud save that changed since the last sync (the newer of two that both changed, or the player's choice): the start chose against it, so it is kept
@@ -651,10 +655,11 @@ static int mount_once(const char *save, const char *title) {
     case SS_ASK:
         when(other.saved, t, sizeof t); when(mine.saved, t2, sizeof t2);
         SLOG("both changed: the cloud's save (from %s, saved %s) and this device's (saved %s); playing on with this device's, and neither replaces the other until the player chooses at the next start", other.device, t, t2);
+        front_save_sync_toast("双端存档有冲突，已保护本地存档", -1);
         failed = 1;
         break;
     case SS_KEEP:
-        if (got > 0 && mine.files) { write_base(save, mine.hash); SLOG("in step with the cloud"); }
+        if (got > 0 && mine.files) { write_base(save, mine.hash); SLOG("in step with the cloud"); front_save_sync_toast("云存档已是最新 ✓", 1); }
         else if (!got) SLOG("no save here or in the cloud yet");
         break;
     }
@@ -759,3 +764,4 @@ __attribute__((weak)) int front_save_sync_store(const char *local, const char *c
 }
 
 __attribute__((weak)) int dm_fs_clone_committed(const char *dir, const char *to) { return clonefile(dir, to, 0) ? -1 : 0; }
+__attribute__((weak)) void front_save_sync_toast(const char *msg, int kind) { (void)msg; (void)kind; }

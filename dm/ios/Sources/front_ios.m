@@ -548,6 +548,67 @@ int front_text_input(const char *title, const char *sub, const char *guide, cons
 
 // Save write failed (most likely the phone's storage is full): show a notice on the main thread without blocking the game. hle_fs.c calls this when a save transaction is refused or a mount has to fall back to read-only;
 // the iOS front end used not to implement it, so there was only a log line and the player never learned that progress was not being saved
+static void show_sync_toast_main(NSString *text, int kind, int triesLeft) {
+    static UIView *g_toast = nil;
+    static UILabel *g_toast_lb = nil;
+    static uint64_t g_toast_seq = 0;
+    UIWindow *win = g_root.view.window;
+    if (!win) {
+        for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
+            if (![s isKindOfClass:UIWindowScene.class]) continue;
+            for (UIWindow *w in ((UIWindowScene *)s).windows) if (w.isKeyWindow) { win = w; break; }
+            if (win) break;
+        }
+    }
+    if (!win) {
+        if (triesLeft > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ show_sync_toast_main(text, kind, triesLeft - 1); });
+        return;
+    }
+    if (!g_toast) {
+        g_toast = [[UIView alloc] initWithFrame:CGRectZero];
+        g_toast.userInteractionEnabled = NO;
+        g_toast.layer.cornerRadius = 16;
+        g_toast.layer.masksToBounds = YES;
+        g_toast.layer.borderWidth = 1.0;
+        g_toast.alpha = 0;
+        g_toast_lb = [[UILabel alloc] initWithFrame:CGRectZero];
+        g_toast_lb.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
+        g_toast_lb.textColor = UIColor.whiteColor;
+        g_toast_lb.textAlignment = NSTextAlignmentCenter;
+        g_toast_lb.numberOfLines = 1;
+        [g_toast addSubview:g_toast_lb];
+    }
+    if (g_toast.superview != win) [win addSubview:g_toast];
+    [win bringSubviewToFront:g_toast];
+    NSString *prefix = kind < 0 ? @"⚠️ " : @"☁️ ";
+    g_toast_lb.text = [prefix stringByAppendingString:text];
+    g_toast.backgroundColor = kind > 0 ? [UIColor colorWithRed:0.08 green:0.32 blue:0.18 alpha:0.88]
+                            : kind < 0 ? [UIColor colorWithRed:0.45 green:0.14 blue:0.12 alpha:0.90]
+                                       : [UIColor colorWithRed:0.12 green:0.16 blue:0.24 alpha:0.86];
+    g_toast.layer.borderColor = (kind > 0 ? [UIColor colorWithRed:0.30 green:0.85 blue:0.50 alpha:0.65]
+                               : kind < 0 ? [UIColor colorWithRed:1.00 green:0.45 blue:0.38 alpha:0.70]
+                                          : [UIColor colorWithWhite:1.0 alpha:0.25]).CGColor;
+    CGSize ts = [g_toast_lb sizeThatFits:CGSizeMake(win.bounds.size.width - 64, 32)];
+    CGFloat w = ceil(ts.width) + 28, h = 32;
+    CGFloat top = win.safeAreaInsets.top + 8;
+    g_toast.frame = CGRectMake(floor((win.bounds.size.width - w) * 0.5), top, w, h);
+    g_toast_lb.frame = CGRectMake(14, 0, w - 28, h);
+    uint64_t seq = ++g_toast_seq;
+    [UIView animateWithDuration:0.2 animations:^{ g_toast.alpha = 1.0; }];
+    double hold = kind == 0 ? 10.0 : (kind < 0 ? 4.0 : 2.6);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(hold * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (g_toast_seq != seq) return;
+        [UIView animateWithDuration:0.3 animations:^{ g_toast.alpha = 0.0; }];
+    });
+}
+
+void front_save_sync_toast(const char *msg, int kind) {
+    if (!msg || !*msg) return;
+    NSString *text = [NSString stringWithUTF8String:msg];
+    if (!text) return;
+    dispatch_async(dispatch_get_main_queue(), ^{ show_sync_toast_main(text, kind, 6); });
+}
+
 void front_save_failed(int err) {
     LOG("front end: save data write failed errno=%d, telling the player", err);
     dispatch_async(dispatch_get_main_queue(), ^{

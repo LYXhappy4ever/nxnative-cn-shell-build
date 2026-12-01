@@ -299,7 +299,8 @@ static void env_file_read(NSString *path, NSMutableArray *from_file) {
         if (dm_player_diagnostic_key(k.UTF8String)) continue;
 #endif
         if (!getenv(k.UTF8String)) { setenv(k.UTF8String, v.UTF8String, 0); [from_file addObject:k];
-                                     fprintf(stderr, "boot: env %s=%s (%s)\n", k.UTF8String, v.UTF8String, path.lastPathComponent.UTF8String); }
+                                     BOOL secret = [k rangeOfString:@"TOKEN" options:NSCaseInsensitiveSearch].location != NSNotFound || [k rangeOfString:@"SECRET" options:NSCaseInsensitiveSearch].location != NSNotFound;
+                                     fprintf(stderr, "boot: env %s=%s (%s)\n", k.UTF8String, secret ? "***" : v.UTF8String, path.lastPathComponent.UTF8String); }
     }
 }
 
