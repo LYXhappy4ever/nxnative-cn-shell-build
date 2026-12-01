@@ -53,37 +53,12 @@ private final class GameMenuState: ObservableObject {
     @Published var items: [MenuItem] = []
     @Published var statusNote: String = ""
     @Published var showMultiPadOptions = false
+    @Published var pickingCloudFolder = false
 
     private weak var hostVC: UIViewController?
-    private var cloudPickerDelegate: CloudFolderPickerDelegate?
-
-    private final class CloudFolderPickerDelegate: NSObject, UIDocumentPickerDelegate {
-        let onDone: (URL?) -> Void
-        init(onDone: @escaping (URL?) -> Void) { self.onDone = onDone }
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { onDone(urls.first) }
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { onDone(nil) }
-    }
 
     private func pickCloudFolder() {
-        guard let host = hostVC else { return }
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
-        picker.allowsMultipleSelection = false
-        let del = CloudFolderPickerDelegate { [weak self] url in
-            guard let self = self else { return }
-            self.cloudPickerDelegate = nil
-            if let u = url {
-                if dm_store_cloud_saves(u) {
-                    dm_cloud_saves_env()
-                    self.statusNote = "已绑定 iCloud 云端存档文件夹（重开游戏后自动同步）"
-                } else {
-                    self.statusNote = "未能保存该文件夹授权，请改选 iCloud 云盘中的文件夹"
-                }
-                self.rebuild()
-            }
-        }
-        self.cloudPickerDelegate = del
-        picker.delegate = del
-        host.present(picker, animated: true)
+        pickingCloudFolder = true
     }
 
     private func iconForEnv(_ env: String) -> String {
@@ -540,6 +515,34 @@ private final class GameMenuState: ObservableObject {
     }
 }
 
+private struct CloudFolderSheetPicker: UIViewControllerRepresentable {
+    let onPick: (URL) -> Void
+    let onCancel: () -> Void
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ vc: UIDocumentPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick, onCancel: onCancel) }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPick: (URL) -> Void
+        let onCancel: () -> Void
+        init(onPick: @escaping (URL) -> Void, onCancel: @escaping () -> Void) {
+            self.onPick = onPick; self.onCancel = onCancel
+        }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            if let url = urls.first { onPick(url) } else { onCancel() }
+        }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { onCancel() }
+    }
+}
+
 private struct InGameMenuOverlay: View {
     @ObservedObject var state: GameMenuState
 
@@ -766,6 +769,20 @@ private struct InGameMenuOverlay: View {
             .shadow(color: .black.opacity(0.55), radius: 28, y: 12)
             .padding(20)
             .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $state.pickingCloudFolder) {
+            CloudFolderSheetPicker { url in
+                state.pickingCloudFolder = false
+                if dm_store_cloud_saves(url) {
+                    dm_cloud_saves_env()
+                    state.statusNote = "已绑定 iCloud 云端存档文件夹（重开游戏后自动同步）"
+                } else {
+                    state.statusNote = "未能保存该文件夹授权，请改选 iCloud 云盘中的文件夹"
+                }
+                state.rebuild()
+            } onCancel: {
+                state.pickingCloudFolder = false
+            }
         }
     }
 }
