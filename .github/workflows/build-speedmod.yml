@@ -25,7 +25,7 @@ jobs:
           mkdir -p out
           xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=13.0 \
             -dynamiclib -fobjc-arc -O2 \
-            -framework UIKit -framework Foundation \
+            -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore \
             -install_name @executable_path/Frameworks/SpeedMod.dylib \
             tools/speedmod/SpeedMod.m -o out/SpeedMod.dylib
           file out/SpeedMod.dylib
