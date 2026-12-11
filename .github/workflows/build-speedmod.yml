@@ -1,0 +1,37 @@
+name: Build iOS SpeedMod Dylib
+
+on:
+  push:
+    paths:
+      - 'tools/speedmod/**'
+      - '.github/workflows/build-speedmod.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build arm64 SpeedMod.dylib
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile SpeedMod.dylib
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=13.0 \
+            -dynamiclib -fobjc-arc -O2 \
+            -framework UIKit -framework Foundation \
+            -install_name @executable_path/Frameworks/SpeedMod.dylib \
+            tools/speedmod/SpeedMod.m -o out/SpeedMod.dylib
+          file out/SpeedMod.dylib
+          otool -L out/SpeedMod.dylib
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: speedmod-dylib
+          path: out/SpeedMod.dylib
