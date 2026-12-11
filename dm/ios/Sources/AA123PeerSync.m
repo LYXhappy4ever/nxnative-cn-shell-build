@@ -308,11 +308,11 @@ void aa123_peer_cancel(void) {
     });
 }
 
-// Weak hook into nxnative's front_save_sync_toast (defined in front_ios.m on iPad; no-op in SpeedMod.dylib)
-__attribute__((weak)) void front_save_sync_toast(const char *msg, int kind);
+#ifndef SPEEDMOD_DYLIB
+extern void front_save_sync_toast(const char *msg, int kind);
 
 static void dm_peer_toast_cb(const char *msg, int kind) {
-    if (front_save_sync_toast) front_save_sync_toast(msg, kind);
+    front_save_sync_toast(msg, kind);
 }
 
 static NSString *dm_switch_save_path(void) {
@@ -332,5 +332,6 @@ void dm_peer_sync_receive(void) {
 
 void dm_peer_sync_cancel(void) {
     aa123_peer_cancel();
-    if (front_save_sync_toast) front_save_sync_toast("已取消存档传输", 0);
+    front_save_sync_toast("已取消存档传输", 0);
 }
+#endif

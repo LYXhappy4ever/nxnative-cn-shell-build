@@ -25,7 +25,7 @@ jobs:
           set -euo pipefail
           mkdir -p out
           xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=13.0 \
-            -dynamiclib -fobjc-arc -O2 \
+            -dynamiclib -fobjc-arc -O2 -DSPEEDMOD_DYLIB \
             -Idm/ios/Sources \
             -framework UIKit -framework Foundation -framework CoreGraphics \
             -framework QuartzCore -framework MultipeerConnectivity \
