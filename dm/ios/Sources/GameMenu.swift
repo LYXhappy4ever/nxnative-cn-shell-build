@@ -383,6 +383,34 @@ private final class GameMenuState: ObservableObject {
             }
 
         case .system:
+            list.append(MenuItem(
+                id: "sys.peer_send",
+                icon: "paperplane.fill",
+                section: "局域网 / 蓝牙直传存档（互通手机官方版）",
+                title: "📤 发送存档给手机",
+                valueText: "点击开始",
+                subtitle: "同一 Wi-Fi 或蓝牙下直传，手机端自动转换为官方版格式",
+                badgeText: "直传",
+                disabled: false
+            ) { _ in
+                dm_peer_sync_send()
+                self.statusNote = "正在等待手机点击「接收存档」…"
+                self.close()
+            })
+            list.append(MenuItem(
+                id: "sys.peer_recv",
+                icon: "tray.and.arrow.down.fill",
+                section: "局域网 / 蓝牙直传存档（互通手机官方版）",
+                title: "📥 从手机接收存档",
+                valueText: "点击接收",
+                subtitle: "自动把手机官方版存档转为 Switch 格式并备份旧档，接收后重启生效",
+                badgeText: "直传",
+                disabled: false
+            ) { _ in
+                dm_peer_sync_receive()
+                self.statusNote = "正在搜索附近发送存档的手机…"
+                self.close()
+            })
             let syncEnv = ProcessInfo.processInfo.environment["DM_SAVE_SYNC"] ?? ""
             if syncEnv.hasPrefix("github://") {
                 list.append(MenuItem(
